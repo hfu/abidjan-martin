@@ -1,0 +1,77 @@
+:root {
+  color-scheme: light dark;
+  font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.title {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: rgb(15 23 42 / 85%);
+  color: #f8fafc;
+  backdrop-filter: blur(4px);
+}
+
+#map {
+  width: 100%;
+  height: 100%;
+}
+
+.panel {
+  position: fixed;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  width: min(90vw, 420px);
+  border-radius: 10px;
+  border: 1px solid rgb(148 163 184 / 40%);
+  background: rgb(15 23 42 / 90%);
+  color: #f8fafc;
+}
+
+.panel > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.status {
+  padding: 0 12px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+  opacity: 0.9;
+}
+
+.status[data-error='true'] {
+  color: #fecaca;
+}
+
+@media (max-width: 640px) {
+  .title {
+    font-size: 12px;
+  }
+
+  .panel {
+    right: 6px;
+    bottom: 6px;
+    width: calc(100% - 12px);
+  }
+}
