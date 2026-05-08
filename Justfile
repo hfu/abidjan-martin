@@ -6,22 +6,36 @@ default: help
 help:
     @just --list
 
-# GeoTIFF URL から Martin 互換 COG を生成: just cog URL MINZOOM MAXZOOM OUT
-cog url minzoom maxzoom out:
-    ruby scripts/make_cog.rb "{{url}}" "{{minzoom}}" "{{maxzoom}}" "{{out}}"
+# GeoTIFF URL から Martin 互換 COG を生成: just cog URL MINZOOM MAXZOOM OUT [SRCNODATA] [ATTRIBUTION]
+cog url minzoom maxzoom out srcnodata='' attribution='':
+    ruby scripts/make_cog.rb "{{url}}" "{{minzoom}}" "{{maxzoom}}" "{{out}}" "{{srcnodata}}" "{{attribution}}"
 
-# docs の依存をインストール
+# 室蘭 one-off: 1タイルを ZIP+TFW から COG へ変換
+# Usage: just muroran-single [OUT] [TILE_ID] [TFW_DIR] [ZIP_URL] [MINZOOM] [MAXZOOM]
+muroran-single out='data/muroran-single.tif' tile_id='12PB733E' tfw_dir='/tmp/muroran_tfw' zip_url='https://gic-datastorage.s3.ap-northeast-1.amazonaws.com/muroran-shi/R4_muroran_Airphoto.zip' minzoom='14' maxzoom='22':
+    ruby scripts/muroran.rb "{{out}}" "{{tile_id}}" "{{tfw_dir}}" "{{zip_url}}" "{{minzoom}}" "{{maxzoom}}"
 
+# 室蘭 one-off の事前確認 (依存 + 空き容量)
+muroran-preflight:
+    command -v gdalinfo gdal_translate gdalwarp bsdtar curl >/dev/null
+    df -h /tmp
+    df -h .
+
+# 依存をインストール
 docs-install:
-    cd docs && npm install
+    npm install
 
-# docs の開発サーバを起動 (Vite)
+# 開発サーバを起動 (Vite、LAN アクセス可)
 docs-dev:
-    cd docs && npm run dev -- --host 0.0.0.0 --port 5173
+    npm run dev -- --host 0.0.0.0 --port 5173
 
-# docs を GitHub Pages 用にビルド
+# GitHub Pages 用にビルド (出力: docs/)
 docs-build:
-    cd docs && npm run build
+    npm run build
+
+# ビルド済みを preview (LAN アクセス可)
+docs-preview:
+    npm run preview -- --host 0.0.0.0 --port 4173
 
 # Martin をローカル COG ファイルで起動
 martin file:
@@ -35,4 +49,5 @@ dev file:
 # 最低限の動作確認 (Ruby 構文 + docs build)
 check:
     ruby -c scripts/make_cog.rb
-    cd docs && npm install && npm run build
+    ruby -c scripts/muroran.rb
+    npm install && npm run build

@@ -2,20 +2,26 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require 'net/http'
 require 'open3'
 require 'tmpdir'
+require 'uri'
 
 class MartinCogBuilder
   REQUIRED_COMMANDS = %w[gdalwarp gdal_translate gdalinfo].freeze
 
-  def initialize(url:, minzoom:, maxzoom:, output_path:)
+  def initialize(url:, minzoom:, maxzoom:, output_path:, srcnodata: nil, attribution: nil)
     @url = url
     @minzoom = Integer(minzoom)
     @maxzoom = Integer(maxzoom)
     @output_path = output_path
+    @srcnodata = srcnodata
+    @attribution = attribution
   rescue ArgumentError
     abort_with('minzoom と maxzoom は整数で指定してください。')
   end
+
+  LOCAL_DOWNLOAD_THRESHOLD = 3 * 1024 * 1024 * 1024  # 3 GB
 
   def run!
     validate_inputs!
@@ -23,7 +29,9 @@ class MartinCogBuilder
 
     Dir.mktmpdir('martin-cog-') do |tmpdir|
       warped_path = File.join(tmpdir, 'warped_3857.tif')
-      run_warp!(warped_path)
+      maybe_download_source!(tmpdir) do
+        run_warp!(warped_path)
+      end
       run_translate!(warped_path)
     end
 
@@ -51,21 +59,94 @@ class MartinCogBuilder
     system('bash', '-lc', "command -v #{command} >/dev/null 2>&1")
   end
 
+  # /vsicurl/ パス（リモート直接アクセス用）
+  def vsicurl_path
+    @url.start_with?('/vsicurl/') ? @url : "/vsicurl/#{@url}"
+  end
+
+  # 実際に gdalwarp に渡すパス（ダウンロード後はローカルパス）
   def source_path
-    @source_path ||= @url.start_with?('/vsicurl/') ? @url : "/vsicurl/#{@url}"
+    @source_path || vsicurl_path
+  end
+
+  # ソースが 3GB 超の場合はローカルにダウンロードしてから yield する
+  def maybe_download_source!(tmpdir)
+    remote_size = fetch_remote_size
+    if remote_size && remote_size > LOCAL_DOWNLOAD_THRESHOLD
+      warn "ソースファイルが #{remote_size / (1024 ** 3.0).round(1)} GB のため、ローカルにダウンロードします..."
+      local_path = File.join(tmpdir, 'source.tif')
+      download_source!(local_path)
+      @source_path = local_path
+    else
+      size_desc = remote_size ? "#{(remote_size / (1024 ** 2.0)).round(1)} MB" : '不明'
+      warn "ソースサイズ: #{size_desc} — /vsicurl/ で直接アクセスします"
+      @source_path = nil  # vsicurl_path にフォールバック
+    end
+    yield
+  ensure
+    @source_path = nil
+  end
+
+  # HTTP HEAD でリモートファイルのサイズを取得する
+  def fetch_remote_size
+    uri = URI.parse(@url)
+    http = Net::HTTP.new(uri.host, uri.port)
+    http.use_ssl = (uri.scheme == 'https')
+    http.open_timeout = 10
+    http.read_timeout = 10
+    response = http.head(uri.request_uri)
+    content_length = response['content-length']
+    content_length ? content_length.to_i : nil
+  rescue StandardError => e
+    warn "警告: リモートサイズの取得に失敗しました (#{e.message})。/vsicurl/ で直接アクセスします"
+    nil
+  end
+
+  # curl でローカルにダウンロードする（切断時はレジューム再試行）
+  DOWNLOAD_MAX_ATTEMPTS = 20
+
+  def download_source!(local_path)
+    warn "==> ソースのダウンロード (curl, レジューム対応, 最大 #{DOWNLOAD_MAX_ATTEMPTS} 回)"
+    DOWNLOAD_MAX_ATTEMPTS.times do |attempt|
+      resume_flag = File.exist?(local_path) ? ['-C', '-'] : []
+      command = [
+        'curl', '--location',
+        '--connect-timeout', '60',
+        '--max-time', '7200',
+        '--retry', '3', '--retry-delay', '5',
+        *resume_flag,
+        '-o', local_path, @url
+      ]
+      warn "$ #{command.join(' ')}  [試行 #{attempt + 1}/#{DOWNLOAD_MAX_ATTEMPTS}]"
+      status = system(*command)
+      if status
+        warn "ダウンロード完了: #{local_path}"
+        return
+      end
+      partial_size = File.exist?(local_path) ? File.size(local_path) : 0
+      warn "ダウンロード失敗 (試行 #{attempt + 1}), 取得済み: #{(partial_size / 1024.0 / 1024).round(1)} MB — 再開します..."
+    end
+    raise "ダウンロードが #{DOWNLOAD_MAX_ATTEMPTS} 回失敗しました: #{@url}"
   end
 
   def run_warp!(warped_path)
     command = [
       'gdalwarp',
+      '--config', 'GDAL_HTTP_MAX_RETRY', '5',
+      '--config', 'GDAL_HTTP_RETRY_DELAY', '2',
       '-t_srs', 'EPSG:3857',
       '-r', 'bilinear',
       '-dstalpha',
       '-co', 'TILED=YES',
       '-co', 'BIGTIFF=YES',
-      source_path,
-      warped_path
+      '-co', 'COMPRESS=LZW',
     ]
+
+    if @srcnodata
+      command += ['-srcnodata', @srcnodata, '-dstnodata', '0 0 0 0']
+    end
+
+    command += [source_path.to_s, warped_path]
 
     run_command!(command, '3857 への再投影 (gdalwarp)')
   end
@@ -81,7 +162,7 @@ class MartinCogBuilder
       '-co', 'TILING_SCHEME=GoogleMapsCompatible',
       '-co', 'ADD_ALPHA=YES',
       '-co', 'OVERVIEWS=IGNORE_EXISTING',
-      '-co', 'COMPRESS=LZW',
+      '-co', 'COMPRESS=WEBP',
       '-co', 'NUM_THREADS=ALL_CPUS',
       '-co', 'ZOOM_LEVEL_STRATEGY=LOWER',
       '-co', 'SPARSE_OK=TRUE',
@@ -94,6 +175,14 @@ class MartinCogBuilder
       command += ['-co', "ZOOM_LEVEL=#{@maxzoom}"]
     else
       warn 'ZOOM_LEVEL オプション未対応の GDAL です。ZOOM_LEVEL は指定せず継続します。'
+    end
+
+    if @attribution
+      # GDAL メタデータ (tag 42112: GDAL_METADATA XML) — gdalinfo で確認可能
+      command += ['-mo', "ATTRIBUTION=#{@attribution}"]
+      # 標準 TIFF タグ (EXIF/TIFF 互換)
+      command += ['-mo', "TIFFTAG_IMAGEDESCRIPTION=#{@attribution}"]
+      command += ['-mo', "TIFFTAG_COPYRIGHT=#{@attribution}"]
     end
 
     command += [warped_path, @output_path]
@@ -125,8 +214,14 @@ class MartinCogBuilder
     stdout, stderr, status = Open3.capture3('gdalinfo', @output_path)
     raise "gdalinfo に失敗しました:\n#{stderr}" unless status.success?
 
+    epsg_3857_ok = (
+      stdout.include?('EPSG:3857') ||
+      stdout.include?('"EPSG","3857"') ||
+      stdout.match?(/ID\["EPSG",\s*3857\]/)
+    )
+
     checks = {
-      'EPSG:3857' => (stdout.include?('EPSG:3857') || stdout.include?('"EPSG","3857"')),
+      'EPSG:3857' => epsg_3857_ok,
       'LAYOUT=COG' => stdout.include?('LAYOUT=COG'),
       'Tiling Scheme: GoogleMapsCompatible' => stdout.include?('GoogleMapsCompatible')
     }
@@ -158,18 +253,32 @@ class MartinCogBuilder
   end
 end
 
-if ARGV.size != 4
+unless ARGV.size.between?(4, 7)
   warn <<~USAGE
     Usage:
-      ruby scripts/make_cog.rb <geotiff_url> <minzoom> <maxzoom> <output_tif>
+      ruby scripts/make_cog.rb <geotiff_url> <minzoom> <maxzoom> <output_tif> [srcnodata] [attribution]
 
-    Example:
+    Examples:
       ruby scripts/make_cog.rb \\
         "https://.../source.tif" \\
-        8 17 abidjan.tif
+        8 18 output.tif
+
+      ruby scripts/make_cog.rb \\
+        "https://.../source.tif" \\
+        8 18 output.tif "0 0 0"
+
+      ruby scripts/make_cog.rb \\
+        "https://.../source.tif" \\
+        8 18 output.tif "0 0 0" "Victor Gomes (CC-BY)"
   USAGE
   exit 1
 end
 
-url, minzoom, maxzoom, output_path = ARGV
-MartinCogBuilder.new(url: url, minzoom: minzoom, maxzoom: maxzoom, output_path: output_path).run!
+url, minzoom, maxzoom, output_path, srcnodata, attribution = ARGV
+srcnodata    = nil if srcnodata.nil?    || srcnodata.strip.empty?
+attribution  = nil if attribution.nil?  || attribution.strip.empty?
+MartinCogBuilder.new(
+  url: url, minzoom: minzoom, maxzoom: maxzoom,
+  output_path: output_path, srcnodata: srcnodata,
+  attribution: attribution
+).run!

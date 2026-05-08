@@ -4,4 +4,8 @@ import { viteSingleFile } from 'vite-plugin-singlefile'
 export default defineConfig({
   base: './',
   plugins: [viteSingleFile()],
+  build: {
+    outDir: '.',
+    emptyOutDir: false,
+  },
 })

@@ -58,22 +58,19 @@ just martin abidjan.tif
 just docs-dev
 ```
 
-- デフォルトの Martin 接続先: `http://localhost:3000`
-- デフォルト source 名: `abidjan`
-- 既定の TileJSON URL: `http://localhost:3000/<source>/tilejson.json`
+- 既定の TileJSON URL: `http://localhost:3000/a`
 
-### source 名や接続先の変更
+### TileJSON URL の変更
 
 URL パラメータで変更できます。
 
-- `?source=my_cog_source`
-- `?martin=http://localhost:3000`
-- `?tilejson=http://localhost:3000/my_cog_source/tilejson.json`
+- `?tilejson=http://localhost:3000/a`
+- `?tilejson=http://localhost:3000/<your_source>`
 
 例:
 
 ```text
-http://localhost:5173/?source=abidjan&martin=http://localhost:3000
+http://localhost:5173/?tilejson=http://localhost:3000/a
 ```
 
 ## ローカル開発フロー
@@ -97,11 +94,11 @@ just dev abidjan.tif
 just docs-build
 ```
 
-- `docs/vite.config.js` で `base: './'`
+- `vite.config.js` で `base: './'`
 - `vite-plugin-singlefile` で JS/CSS を `index.html` に埋め込み
 - 相対パス問題を起こしにくい構成
 
-`docs/dist/` を Pages の公開対象にしてください（ワークフローは未同梱）。
+`docs/` を Pages の公開対象にしてください（ワークフローは未同梱）。
 
 ## 一括チェック
 

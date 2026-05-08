@@ -1,4 +1,7 @@
 /docs/node_modules/
 /docs/dist/
+/node_modules/
+/data/
 *.tmp
 .DS_Store
+*.tif

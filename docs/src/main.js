@@ -7,7 +7,7 @@ import './style.css'
 
 const CONFIG = {
   defaultMartinBaseUrl: 'http://localhost:3000',
-  defaultSourceName: 'abidjan',
+  defaultSourceName: 'abidjan_martin_compatible_cog',
   defaultCenter: [-4.005, 5.33],
   defaultZoom: 10,
   defaultTileSize: 256,
