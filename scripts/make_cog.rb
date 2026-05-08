@@ -162,7 +162,7 @@ class MartinCogBuilder
       '-co', 'TILING_SCHEME=GoogleMapsCompatible',
       '-co', 'ADD_ALPHA=YES',
       '-co', 'OVERVIEWS=IGNORE_EXISTING',
-      '-co', 'COMPRESS=WEBP',
+      '-co', 'COMPRESS=LZW',
       '-co', 'NUM_THREADS=ALL_CPUS',
       '-co', 'ZOOM_LEVEL_STRATEGY=LOWER',
       '-co', 'SPARSE_OK=TRUE',
@@ -223,7 +223,7 @@ class MartinCogBuilder
     checks = {
       'EPSG:3857' => epsg_3857_ok,
       'LAYOUT=COG' => stdout.include?('LAYOUT=COG'),
-      'Tiling Scheme: GoogleMapsCompatible' => stdout.include?('GoogleMapsCompatible')
+      'GoogleMapsCompatible' => stdout.include?('GoogleMapsCompatible')
     }
 
     failed = checks.select { |_name, ok| !ok }.keys

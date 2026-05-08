@@ -191,7 +191,7 @@ class MuroranSingleBuilder
       '-co', 'TILING_SCHEME=GoogleMapsCompatible',
       '-co', 'ADD_ALPHA=YES',
       '-co', 'OVERVIEWS=IGNORE_EXISTING',
-      '-co', 'COMPRESS=WEBP',
+      '-co', 'COMPRESS=LZW',
       '-co', 'NUM_THREADS=ALL_CPUS',
       '-co', 'ZOOM_LEVEL_STRATEGY=LOWER',
       '-co', 'SPARSE_OK=TRUE',
@@ -247,7 +247,7 @@ class MuroranSingleBuilder
       'EPSG:3857' => epsg_3857_ok,
       'LAYOUT=COG' => stdout.include?('LAYOUT=COG'),
       'GoogleMapsCompatible' => stdout.include?('GoogleMapsCompatible'),
-      'COMPRESS=WEBP' => stdout.include?('COMPRESSION=WEBP') || stdout.include?('COMPRESSION=YCbCr JPEG'),
+      'COMPRESS=LZW' => stdout.include?('COMPRESSION=LZW'),
       'BLOCKSIZE=512' => stdout.include?('Block=512x512')
     }
 
@@ -260,9 +260,10 @@ class MuroranSingleBuilder
     warn "$ #{command}"
 
     status = system('bash', '-lc', command)
+    warn "✓ #{label} 完了 (exit=#{$?.exitstatus})" if status
     return if status
 
-    raise "コマンド実行に失敗しました: #{label}"
+    raise "コマンド実行に失敗しました: #{label} (exit=#{$?.exitstatus})"
   end
 
   def run_command!(command, label)
@@ -272,7 +273,7 @@ class MuroranSingleBuilder
     status = nil
     Open3.popen2e(*command) do |_stdin, out, wait_thr|
       out.each { |line| $stdout.write(line) }
-      status = wait_thr.value
+      status = wait_thr.value  # value でプロセスの終了を待つ
     end
 
     return if status&.success?
