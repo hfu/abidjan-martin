@@ -4,18 +4,18 @@
 require 'fileutils'
 require 'json'
 require 'open3'
-require 'tmpdir'
 
 class MuroranSingleBuilder
   REQUIRED_COMMANDS = %w[gdalinfo gdal_translate gdalwarp curl bsdtar].freeze
 
   DEFAULT_AIRPHOTO_ZIP_URL = 'https://gic-datastorage.s3.ap-northeast-1.amazonaws.com/muroran-shi/R4_muroran_Airphoto.zip'
-  DEFAULT_TFW_DIR = '/tmp/muroran_tfw'
+  DEFAULT_TFW_DIR = 'src/muroran_tfw'
   DEFAULT_TILE_ID = '12PB733E'
-  DEFAULT_OUTPUT = 'data/muroran-single.tif'
+  DEFAULT_OUTPUT = 'dst/muroran-single.tif'
   DEFAULT_MINZOOM = 14
   DEFAULT_MAXZOOM = 22
   ATTRIBUTION = '室蘭市 (CC-BY)'
+  STAGING_ROOT = 'src/cog-sources'
 
   SINGLE_REQUIRED_FREE_GIB = 5
   MOSAIC_RECOMMENDED_FREE_GIB = 75
@@ -37,18 +37,17 @@ class MuroranSingleBuilder
     check_storage!
 
     FileUtils.mkdir_p(File.dirname(@output_path))
+    FileUtils.mkdir_p(stage_dir)
 
-    Dir.mktmpdir('muroran-single-') do |tmpdir|
-      raw_tile = File.join(tmpdir, "#{@tile_id}.tif")
-      georef_6680 = File.join(tmpdir, "#{@tile_id}_epsg6680.tif")
-      warped_3857 = File.join(tmpdir, "#{@tile_id}_epsg3857.tif")
+    raw_tile = File.join(stage_dir, "#{@tile_id}.tif")
+    georef_6680 = File.join(stage_dir, "#{@tile_id}_epsg6680.tif")
+    warped_3857 = File.join(stage_dir, "#{@tile_id}_epsg3857.tif")
 
-      extract_raw_tile!(raw_tile)
-      ulx, uly, lrx, lry = compute_ullr_from_tfw!(raw_tile)
-      georeference_tile!(raw_tile, georef_6680, ulx, uly, lrx, lry)
-      reproject_to_3857!(georef_6680, warped_3857)
-      convert_to_cog!(warped_3857)
-    end
+    extract_raw_tile!(raw_tile)
+    ulx, uly, lrx, lry = compute_ullr_from_tfw!(raw_tile)
+    georeference_tile!(raw_tile, georef_6680, ulx, uly, lrx, lry)
+    reproject_to_3857!(georef_6680, warped_3857)
+    convert_to_cog!(warped_3857)
 
     sanity_check_output!
     warn "COG の生成が完了しました: #{@output_path}"
@@ -77,13 +76,17 @@ class MuroranSingleBuilder
     system('bash', '-lc', "command -v #{command} >/dev/null 2>&1")
   end
 
+  def stage_dir
+    File.join(STAGING_ROOT, "muroran-#{@tile_id.downcase}")
+  end
+
   def check_storage!
-    avail_tmp = free_gib('/tmp')
+    avail_src = free_gib(existing_parent_dir(File.expand_path(STAGING_ROOT)))
     out_probe = existing_parent_dir(File.expand_path(File.dirname(@output_path)))
     avail_out = free_gib(out_probe)
-    avail = [avail_tmp, avail_out].min
+    avail = [avail_src, avail_out].min
 
-    warn format('空き容量チェック: /tmp=%.1f GiB, output_fs=%.1f GiB', avail_tmp, avail_out)
+    warn format('空き容量チェック: src_fs=%.1f GiB, output_fs=%.1f GiB', avail_src, avail_out)
     raise format('空き容量不足です: 最低 %.1f GiB 必要です', SINGLE_REQUIRED_FREE_GIB) if avail < SINGLE_REQUIRED_FREE_GIB
 
     if avail < MOSAIC_RECOMMENDED_FREE_GIB

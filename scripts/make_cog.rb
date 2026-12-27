@@ -2,13 +2,15 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require 'digest'
 require 'net/http'
 require 'open3'
-require 'tmpdir'
+require 'resolv'
 require 'uri'
 
 class MartinCogBuilder
   REQUIRED_COMMANDS = %w[gdalwarp gdal_translate gdalinfo].freeze
+  STAGING_ROOT = 'src/cog-sources'
 
   def initialize(url:, minzoom:, maxzoom:, output_path:, srcnodata: nil, attribution: nil)
     @url = url
@@ -26,14 +28,14 @@ class MartinCogBuilder
   def run!
     validate_inputs!
     check_dependencies!
+    FileUtils.mkdir_p(File.dirname(@output_path))
 
-    Dir.mktmpdir('martin-cog-') do |tmpdir|
-      warped_path = File.join(tmpdir, 'warped_3857.tif')
-      maybe_download_source!(tmpdir) do
-        run_warp!(warped_path)
-      end
-      run_translate!(warped_path)
+    FileUtils.mkdir_p(stage_dir)
+    warped_path = File.join(stage_dir, 'warped_3857.tif')
+    maybe_download_source!(stage_dir) do
+      run_warp!(warped_path)
     end
+    run_translate!(warped_path)
 
     sanity_check_output!
     warn "COG の生成が完了しました: #{@output_path}"
@@ -69,12 +71,19 @@ class MartinCogBuilder
     @source_path || vsicurl_path
   end
 
+  def stage_dir
+    @stage_dir ||= File.join(
+      STAGING_ROOT,
+      "#{File.basename(@output_path, File.extname(@output_path))}-#{Digest::SHA256.hexdigest(@url)[0, 8]}"
+    )
+  end
+
   # ソースが 3GB 超の場合はローカルにダウンロードしてから yield する
-  def maybe_download_source!(tmpdir)
+  def maybe_download_source!(stage_dir)
     remote_size = fetch_remote_size
     if remote_size && remote_size > LOCAL_DOWNLOAD_THRESHOLD
       warn "ソースファイルが #{remote_size / (1024 ** 3.0).round(1)} GB のため、ローカルにダウンロードします..."
-      local_path = File.join(tmpdir, 'source.tif')
+      local_path = File.join(stage_dir, 'source.tif')
       download_source!(local_path)
       @source_path = local_path
     else
@@ -103,30 +112,66 @@ class MartinCogBuilder
   end
 
   # curl でローカルにダウンロードする（切断時はレジューム再試行）
-  DOWNLOAD_MAX_ATTEMPTS = 20
+  DOWNLOAD_MAX_ATTEMPTS = Integer(ENV.fetch('COG_DOWNLOAD_MAX_ATTEMPTS', '120'))
+  DOWNLOAD_MAX_TIME = ENV.fetch('COG_DOWNLOAD_MAX_TIME', '0')
+  DNS_MAX_WAIT_ATTEMPTS = Integer(ENV.fetch('COG_DNS_MAX_WAIT_ATTEMPTS', '720'))
 
   def download_source!(local_path)
     warn "==> ソースのダウンロード (curl, レジューム対応, 最大 #{DOWNLOAD_MAX_ATTEMPTS} 回)"
-    DOWNLOAD_MAX_ATTEMPTS.times do |attempt|
+    remote_size = fetch_remote_size
+    transfer_failures = 0
+    dns_failures = 0
+
+    while transfer_failures < DOWNLOAD_MAX_ATTEMPTS
+      unless hostname_resolvable?(@url)
+        dns_failures += 1
+        raise "DNS 解決が継続的に失敗しています: #{@url}" if dns_failures >= DNS_MAX_WAIT_ATTEMPTS
+
+        wait_sec = [30 + dns_failures, 300].min
+        warn "DNS 解決失敗 (#{dns_failures}/#{DNS_MAX_WAIT_ATTEMPTS})。#{wait_sec}s 待機して再試行します..."
+        sleep(wait_sec)
+        next
+      end
+
+      dns_failures = 0
+
+      if remote_size && File.exist?(local_path) && File.size(local_path) >= remote_size
+        warn "既存ファイルがリモートサイズに達しているためダウンロードをスキップします: #{local_path}"
+        return
+      end
+
       resume_flag = File.exist?(local_path) ? ['-C', '-'] : []
       command = [
         'curl', '--location',
         '--connect-timeout', '60',
-        '--max-time', '7200',
+        '--max-time', DOWNLOAD_MAX_TIME,
         '--retry', '3', '--retry-delay', '5',
+        '--retry-all-errors',
         *resume_flag,
         '-o', local_path, @url
       ]
-      warn "$ #{command.join(' ')}  [試行 #{attempt + 1}/#{DOWNLOAD_MAX_ATTEMPTS}]"
+      warn "$ #{command.join(' ')}  [試行 #{transfer_failures + 1}/#{DOWNLOAD_MAX_ATTEMPTS}]"
       status = system(*command)
       if status
         warn "ダウンロード完了: #{local_path}"
         return
       end
+      transfer_failures += 1
       partial_size = File.exist?(local_path) ? File.size(local_path) : 0
-      warn "ダウンロード失敗 (試行 #{attempt + 1}), 取得済み: #{(partial_size / 1024.0 / 1024).round(1)} MB — 再開します..."
+      warn "ダウンロード失敗 (試行 #{transfer_failures}), 取得済み: #{(partial_size / 1024.0 / 1024).round(1)} MB — 再開します..."
+      sleep([transfer_failures, 30].min)
     end
     raise "ダウンロードが #{DOWNLOAD_MAX_ATTEMPTS} 回失敗しました: #{@url}"
+  end
+
+  def hostname_resolvable?(url)
+    host = URI.parse(url).host
+    return false unless host
+
+    Resolv.getaddress(host)
+    true
+  rescue StandardError
+    false
   end
 
   def run_warp!(warped_path)

@@ -1,7 +1,9 @@
 /docs/node_modules/
 /docs/dist/
 /node_modules/
-/data/
+/dst/
+/src/cog-sources/
+/src/**/*.tfw
 *.tmp
 .DS_Store
 *.tif

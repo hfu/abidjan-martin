@@ -12,13 +12,19 @@ cog url minzoom maxzoom out srcnodata='' attribution='':
 
 # 室蘭 one-off: 1タイルを ZIP+TFW から COG へ変換
 # Usage: just muroran-single [OUT] [TILE_ID] [TFW_DIR] [ZIP_URL] [MINZOOM] [MAXZOOM]
-muroran-single out='data/muroran-single.tif' tile_id='12PB733E' tfw_dir='/tmp/muroran_tfw' zip_url='https://gic-datastorage.s3.ap-northeast-1.amazonaws.com/muroran-shi/R4_muroran_Airphoto.zip' minzoom='14' maxzoom='22':
+muroran-single out='dst/muroran-single.tif' tile_id='12PB733E' tfw_dir='src/muroran_tfw' zip_url='https://gic-datastorage.s3.ap-northeast-1.amazonaws.com/muroran-shi/R4_muroran_Airphoto.zip' minzoom='14' maxzoom='22':
     ruby scripts/muroran.rb "{{out}}" "{{tile_id}}" "{{tfw_dir}}" "{{zip_url}}" "{{minzoom}}" "{{maxzoom}}"
+
+# 室蘭全域: TFW+ZIP からモザイク PMTiles を生成
+# Usage: just muroran-mosaic-pmtiles [OUT] [TFW_DIR] [ZIP_URL] [MINZOOM] [MAXZOOM]
+muroran-mosaic-pmtiles out='dst/muroran-mosaic.pmtiles' tfw_dir='src/muroran_tfw' zip_url='https://gic-datastorage.s3.ap-northeast-1.amazonaws.com/muroran-shi/R4_muroran_Airphoto.zip' minzoom='14' maxzoom='22':
+    ruby scripts/muroran_mosaic_pmtiles.rb "{{out}}" "{{tfw_dir}}" "{{zip_url}}" "{{minzoom}}" "{{maxzoom}}"
 
 # 室蘭 one-off の事前確認 (依存 + 空き容量)
 muroran-preflight:
     command -v gdalinfo gdal_translate gdalwarp bsdtar curl >/dev/null
-    df -h /tmp
+    mkdir -p src/cog-sources dst
+    df -h src
     df -h .
 
 # 依存をインストール
@@ -50,4 +56,5 @@ dev file:
 check:
     ruby -c scripts/make_cog.rb
     ruby -c scripts/muroran.rb
+    ruby -c scripts/muroran_mosaic_pmtiles.rb
     npm install && npm run build
